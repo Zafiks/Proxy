@@ -1,5 +1,6 @@
 # Ignore Python source code and runtime cache
 *.py
+!proxytool.py
 __pycache__/
 *.pyc
 
@@ -7,6 +8,8 @@ __pycache__/
 output_checked/
 output_checked_new/
 output_test/
+results/
 
-# Ignore raw scraped dump
+# Ignore raw scraped dump / local state
 output/scraped_raw.txt
+output/proxy_state.json

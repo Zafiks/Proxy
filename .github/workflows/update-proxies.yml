@@ -1,0 +1,52 @@
+name: Update proxy lists
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # каждые 30 минут (GitHub может запускать с задержкой 5–15 мин)
+  workflow_dispatch:          # ручной запуск из вкладки Actions
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-proxies
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Scrape + check
+        run: |
+          ulimit -n 65536 || true
+          python3 proxytool.py run \
+            --days 3 --extra \
+            -u google.com \
+            -m mc.showtime.su \
+            -c 1500 -t 6 \
+            --max-time 1200 \
+            -q --top 20 \
+            -o output
+          cp output/all.txt output/all_working.txt
+
+      - name: Commit & push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add -A output
+          if git diff --cached --quiet; then
+            echo "Нет изменений"; exit 0
+          fi
+          git commit -m "Auto-update proxy lists ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+          for i in 1 2 3; do
+            git pull --rebase -X theirs && git push && exit 0
+            sleep 5
+          done
+          exit 1
