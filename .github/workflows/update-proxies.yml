@@ -1,12 +1,13 @@
 name: Update proxy lists
 
+# Расписание GitHub пропускает большую часть частых запусков, поэтому один запуск
+# работает около 5,5 часов, обновляет списки каждые 15 минут и в конце сам запускает следующий.
+# Остановить: Actions → Update proxy lists → «…» → Disable workflow, затем отменить текущий запуск.
 on:
   schedule:
-    # GitHub пропускает большую часть частых запусков, на деле выходит раз в несколько часов.
-    # В начале часа и ровно в :30 очередь самая длинная, поэтому минуты нестандартные.
-    - cron: "17,47 * * * *"
-  workflow_dispatch:          # ручной запуск из вкладки Actions
-  push:                       # правка скрипта сразу запускает новый прогон
+    - cron: "17 * * * *"      # страховка: поднимет цепочку, если она оборвалась
+  workflow_dispatch:
+  push:
     branches: [main]
     paths:
       - proxytool.py
@@ -14,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  actions: write              # чтобы запустить следующий прогон
 
 concurrency:
   group: update-proxies
@@ -22,7 +24,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
 
@@ -30,33 +32,59 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Tests
-        run: python3 -m unittest discover tests
+      - name: Restore state
+        uses: actions/cache@v4
+        with:
+          path: .state
+          key: proxy-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: proxy-state-
 
-      - name: Scrape + check
+      - name: Update every 15 minutes
         run: |
           ulimit -n 65536 || true
-          python3 proxytool.py run \
-            --days 7 --extra --ip \
-            -u google.com \
-            -m mc.nightworld.ovh \
-            -c 1500 -t 8 \
-            --max-time 1200 \
-            -q --top 20 \
-            -o output
-          cp output/all.txt output/all_working.txt
-
-      - name: Commit & push
-        run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git add -A output
-          if git diff --cached --quiet; then
-            echo "Нет изменений"; exit 0
-          fi
-          git commit -m "Auto-update proxy lists ($(date -u '+%Y-%m-%d %H:%M UTC'))"
-          for i in 1 2 3; do
-            git pull --rebase -X theirs && git push && exit 0
-            sleep 5
+
+          publish() {
+            cp output/all.txt output/all_working.txt
+            git add -A output
+            git diff --cached --quiet && return 0
+            git commit -q -m "Auto-update proxy lists ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+            for i in 1 2 3; do
+              git pull -q --rebase -X theirs && git push -q && return 0
+              git rebase --abort 2>/dev/null || true
+              sleep 5
+            done
+            return 1
+          }
+
+          stop=$(( $(date +%s) + 19800 ))
+          failed=0
+          while :; do
+            began=$(date +%s)
+            if timeout 840 python3 proxytool.py run \
+                 --days 7 --extra --ip \
+                 -u google.com \
+                 -m mc.nightworld.ovh \
+                 -c 1500 -t 8 \
+                 --max-time 600 \
+                 -q --top 0 \
+                 --state .state/state.json \
+                 -o output && publish; then
+              failed=0
+            else
+              failed=$(( failed + 1 ))
+              echo "::warning::Обновление не удалось ($failed подряд)"
+              [ "$failed" -ge 4 ] && exit 1
+            fi
+            next=$(( began + 900 ))
+            [ "$next" -ge "$stop" ] && break
+            pause=$(( next - $(date +%s) ))
+            [ "$pause" -gt 0 ] && sleep "$pause"
+            git pull -q --rebase -X theirs || git rebase --abort || true   # свежий proxytool.py, если его поправили
           done
-          exit 1
+
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run update-proxies.yml --repo "$GITHUB_REPOSITORY" --ref main

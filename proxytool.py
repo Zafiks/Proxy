@@ -150,7 +150,7 @@ class Result:
     country: str | None = None
     checks: dict = field(default_factory=dict)
     mc: dict | None = None
-    streak: int = 0      # сколько проверок подряд прокси жив (см. history.json)
+    streak: int = 0      # сколько проверок подряд прокси жив (см. --state)
     score: int = 0
 
 
@@ -607,7 +607,7 @@ class Checker:
         self.sem = asyncio.Semaphore(a.concurrency)
         self.mc_sem = asyncio.Semaphore(a.mc_concurrency)  # не заваливаем игровой сервер
         self.done = 0
-        self.mitm = 0
+        self.mitm: set[str] = set()
         self.checked: set[str] = set()
         self.alive = 0
         self.mc_ok = 0
@@ -692,7 +692,7 @@ class Checker:
         outs = await asyncio.gather(*jobs.values(), return_exceptions=True)
         mc_res = {}
         if any(isinstance(o, ssl.SSLCertVerificationError) for o in outs):
-            self.mitm += 1
+            self.mitm.add(p.full)
             return  # прокси подменяет сертификат, то есть читает трафик — такой не нужен ни в одном списке
         for (kind, name), o in zip(keys, outs):
             err = None if not isinstance(o, BaseException) else (str(o) or type(o).__name__)[:80]
@@ -820,38 +820,48 @@ class Checker:
         self.clear_line()
         el = time.perf_counter() - self.t_start
         log(f"{C['b']}[check]{C['x']} готово за {el:.0f}с: живых {C['g']}{self.alive}{C['x']} из {self.total}, "
-            f"работают с MC: {C['g']}{self.mc_ok}{C['x']}, отброшено за подмену TLS: {self.mitm}")
+            f"работают с MC: {C['g']}{self.mc_ok}{C['x']}, отброшено за подмену TLS: {len(self.mitm)}")
         return sorted(self.results, key=lambda r: -r.score)
 
 
 # ───────────────────────────── вывод ───────────────────────────────────
 
-HISTORY = "history.json"
-HISTORY_DAYS = 7     # сколько дней перепроверяем прокси, который перестал отвечать
-STABLE_STREAK = 3    # сколько удачных проверок подряд нужно для stable.txt
+KEEP_DAYS = 7        # сколько дней помним прокси, который перестал отвечать
+RETRY_ALWAYS = 6     # часов после последней удачи проверяем в каждом прогоне, дальше — как мёртвые
+DEAD_HOURS = 4       # как часто перепроверять мёртвые адреса
+MITM_HOURS = 24      # и те, что подменяют сертификат
+STABLE_STREAK = 4    # сколько удачных проверок подряд нужно для stable.txt
 
 
-def load_history(outdir: str) -> dict[str, dict]:
-    """{адрес: {proto, streak, last}} — last: unix-время последней удачной проверки."""
+def load_state(path: str) -> dict[str, dict]:
+    """{"alive": {адрес: {proto, streak, last}}, "skip": {адрес: до какого времени не проверять}}"""
     try:
-        with open(os.path.join(outdir, HISTORY)) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+        with open(path) as f:
+            j = json.load(f)
+        return {"alive": dict(j["alive"]), "skip": dict(j["skip"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"alive": {}, "skip": {}}
 
 
-def update_history(hist: dict[str, dict], results: list[Result], checked: set[str]) -> dict[str, dict]:
+def update_state(state: dict, results: list[Result], checked: set[str], mitm: set[str]) -> dict:
     now = int(time.time())
-    ok = {r.proxy: r for r in results}
+    alive, skip = {}, {k: t for k, t in state["skip"].items() if t > now}
+    ok = {r.proxy for r in results}
     for r in results:
-        r.streak = hist.get(r.proxy, {}).get("streak", 0) + 1
+        r.streak = state["alive"].get(r.proxy, {}).get("streak", 0) + 1
         r.score += min(r.streak, 10) * 50
-    new = {r.proxy: {"proto": r.proto, "streak": r.streak, "last": now} for r in results}
-    for addr, h in hist.items():
-        if addr not in ok and now - h["last"] < HISTORY_DAYS * 86400:
+        alive[r.proxy] = {"proto": r.proto, "streak": r.streak, "last": now}
+    for addr, h in state["alive"].items():
+        if addr not in ok and now - h["last"] < KEEP_DAYS * 86400:
             # до кого не дошла очередь из-за --max-time, серию не теряют
-            new[addr] = {**h, "streak": 0} if addr in checked else h
-    return new
+            alive[addr] = {**h, "streak": 0} if addr in checked else h
+    for addr in checked - ok:
+        if addr in mitm:
+            skip[addr] = now + MITM_HOURS * 3600
+        elif addr not in alive or now - alive[addr]["last"] > RETRY_ALWAYS * 3600:
+            # разброс, чтобы все мёртвые не вернулись в один прогон
+            skip[addr] = now + int(DEAD_HOURS * 3600 * random.uniform(0.6, 1.4))
+    return {"alive": alive, "skip": skip}
 
 
 def dead_targets(results: list[Result]) -> set[str]:
@@ -869,7 +879,7 @@ def write_atomic(path: str, text: str):
     os.replace(path + ".tmp", path)
 
 
-def save(results: list[Result], outdir: str, best_ms: float = 5000, history: dict | None = None,
+def save(results: list[Result], outdir: str, best_ms: float = 5000, stats: bool = False,
          origins: dict[str, set[str]] | None = None, scraped: int = 0):
     os.makedirs(outdir, exist_ok=True)
     files: dict[str, list[str]] = {}
@@ -901,7 +911,7 @@ def save(results: list[Result], outdir: str, best_ms: float = 5000, history: dic
                 put("stable.txt", f"{r.proto}://{r.proxy}")
 
     files.setdefault("best.txt", [])
-    if history is not None:
+    if stats:
         files.setdefault("stable.txt", [])  # на первых прогонах пустой, но ссылка на файл работает
     for name in list(os.listdir(outdir)):
         if name.endswith(".txt") and name not in files:
@@ -911,9 +921,7 @@ def save(results: list[Result], outdir: str, best_ms: float = 5000, history: dic
         write_atomic(os.path.join(outdir, name), "".join(x + "\n" for x in lines))
     write_atomic(os.path.join(outdir, "results.json"),
                  "[\n" + ",\n".join(json.dumps(asdict(r), ensure_ascii=False) for r in results) + "\n]\n")
-    if history is not None:
-        write_atomic(os.path.join(outdir, HISTORY),
-                     "{\n" + ",\n".join(f"{json.dumps(k)}: {json.dumps(history[k])}" for k in sorted(history)) + "\n}\n")
+    if stats:
         src: dict[str, list[int]] = {}
         best = {x.split("://", 1)[1] for x in files["best.txt"]}
         alive = {r.proxy for r in results}
@@ -923,13 +931,13 @@ def save(results: list[Result], outdir: str, best_ms: float = 5000, history: dic
                 n[0] += 1
                 n[1] += addr in alive
                 n[2] += addr in best
-        stats = {
+        info = {
             "updated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "scraped": scraped,
             "files": {n: len(files[n]) for n in sorted(files)},
             "sources": {k: dict(zip(("total", "alive", "best"), v)) for k, v in sorted(src.items(), key=lambda x: -x[1][2])},
         }
-        write_atomic(os.path.join(outdir, "stats.json"), json.dumps(stats, ensure_ascii=False, indent=1) + "\n")
+        write_atomic(os.path.join(outdir, "stats.json"), json.dumps(info, ensure_ascii=False, indent=1) + "\n")
 
     log(f"{C['b']}[save]{C['x']} → {outdir}/")
     for name in sorted(files):
@@ -978,6 +986,7 @@ def add_scrape_args(p):
     p.add_argument("-d", "--days", type=int, default=3, help="сколько дней архива checkerproxy.net (по умолч. 3)")
     p.add_argument("--date", help="с какой даты считать назад (YYYY-MM-DD, по умолч. сегодня)")
     p.add_argument("--extra", action="store_true", help="также брать публичные GitHub/proxyscrape списки")
+    p.add_argument("--state", help="файл памяти между прогонами: живые перепроверяются первыми, мёртвые — раз в несколько часов")
     p.add_argument("--only-extra", action="store_true", help="только доп. источники, без checkerproxy")
 
 
@@ -1018,16 +1027,22 @@ def main():
                 f.write("\n".join((f"{p.proto}://" if p.proto else "") + p.full for p in ps) + "\n")
             log(f"сохранено → {a.out}")
             return
-        hist, origins = {}, {}
+        state, hist, origins = {"alive": {}, "skip": {}}, {}, {}
         if a.cmd == "run":
             ps = await scrape(a.days, start, a.extra, a.only_extra, origins)
-            hist = load_history(a.out)
+            if a.state:
+                state = load_state(a.state)
+            hist = state["alive"]
             have = {p.addr for p in ps}
             old = [p for k, h in hist.items() if k not in have for p in parse_proxies(k, h["proto"])]
             if hist:
                 log(f"{C['b']}[history]{C['x']} из прошлых прогонов: {len(hist)}, в источниках уже нет {len(old)}")
             # для знакомых прокси протокол известен точно — ставим его первым
             ps = [replace(p, proto=hist[p.addr]["proto"]) if p.addr in hist else p for p in ps] + old
+            now, total = time.time(), len(ps)
+            ps = [p for p in ps if state["skip"].get(p.addr, 0) <= now]
+            if total != len(ps):
+                log(f"{C['b']}[state]{C['x']} недавно не отвечали, пока пропускаю: {total - len(ps)}")
         else:
             ps, seen = [], set()
             for fn in a.files:
@@ -1053,9 +1068,12 @@ def main():
             log(f"{C['r']}ни одного живого прокси — прошлые результаты не трогаю{C['x']}")
             return
         if a.cmd == "run":
-            hist = update_history(hist, results, ch.checked)
+            state = update_state(state, results, ch.checked, ch.mitm)
+            if a.state:
+                os.makedirs(os.path.dirname(a.state) or ".", exist_ok=True)
+                write_atomic(a.state, json.dumps(state))
             results.sort(key=lambda r: -r.score)
-            save(results, a.out, a.best_ms, hist, origins, len(ps))
+            save(results, a.out, a.best_ms, True, origins, len(ps))
         else:
             save(results, a.out, a.best_ms)
         print_top(results, a.top)

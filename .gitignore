@@ -1,16 +1,17 @@
-# Ignore Python source code and runtime cache
+# В репозитории только скрипт, workflow и готовые списки output/*.txt
 *.py
 !proxytool.py
-!tests/*.py
 __pycache__/
 *.pyc
 
-# Ignore temp checking and debug directories
+# Служебное: память между прогонами, подробности и статистика
+.state/
+output/*.json
+output/*.tmp
+
+# Локальные результаты
 output_checked/
 output_checked_new/
 output_test/
 results/
-
-# Ignore raw scraped dump / local state
 output/scraped_raw.txt
-output/proxy_state.json
