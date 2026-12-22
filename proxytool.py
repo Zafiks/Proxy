@@ -9,10 +9,10 @@ proxytool — асинхронный скрапер и чекер прокси (
 
 Примеры:
   python3 proxytool.py run                                   # скрап за 3 дня + чек
-  python3 proxytool.py run --days 7 --mc mc.showtime.su
-  python3 proxytool.py run --url google.com --url discord.com --mc mc.showtime.su --mc-join
+  python3 proxytool.py run --days 7 --extra --mc mc.nightworld.ovh
+  python3 proxytool.py run --url google.com --url discord.com --mc mc.nightworld.ovh
   python3 proxytool.py scrape --days 14 --extra -o proxies.txt
-  python3 proxytool.py check proxies.txt -p socks5 -t 6 -c 800 --mc mc.showtime.su
+  python3 proxytool.py check proxies.txt -p socks5 -t 6 -c 800 --mc mc.nightworld.ovh
 """
 from __future__ import annotations
 
@@ -31,29 +31,53 @@ import sys
 import time
 import urllib.request
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, replace
 from urllib.parse import urlsplit
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 CHECKERPROXY_API = "https://checkerproxy.net/v1/landing/archive/{date}?page=1&perPage=20"
 
 # Доп. источники (--extra). Протокол в ключе — подсказка; чекер всё равно определяет сам.
+_GH = "https://raw.githubusercontent.com/"
+_PS = "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=ipport&format=text&protocol="
 EXTRA_SOURCES = {
     "http": [
-        "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
-        "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
-        "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
-        "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&proxy_format=ipport&format=text",
+        _GH + "TheSpeedX/PROXY-List/master/http.txt",
+        _GH + "monosans/proxy-list/main/proxies/http.txt",
+        _GH + "proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
+        _GH + "roosterkid/openproxylist/main/HTTPS_RAW.txt",
+        _GH + "zloi-user/hideip.me/main/http.txt",
+        _GH + "r00tee/Proxy-List/main/Https.txt",
+        _GH + "iplocate/free-proxy-list/main/protocols/http.txt",
+        _GH + "databay-labs/free-proxy-list/master/http.txt",
+        _GH + "sunny9577/proxy-scraper/master/proxies.txt",
+        "https://api.openproxylist.xyz/http.txt",
+        _PS + "http",
     ],
     "socks4": [
-        "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks4.txt",
-        "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks4.txt",
-        "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks4/data.txt",
+        _GH + "TheSpeedX/PROXY-List/master/socks4.txt",
+        _GH + "monosans/proxy-list/main/proxies/socks4.txt",
+        _GH + "proxifly/free-proxy-list/main/proxies/protocols/socks4/data.txt",
+        _GH + "roosterkid/openproxylist/main/SOCKS4_RAW.txt",
+        _GH + "zloi-user/hideip.me/main/socks4.txt",
+        _GH + "vakhov/fresh-proxy-list/master/socks4.txt",
+        _GH + "r00tee/Proxy-List/main/Socks4.txt",
+        _GH + "iplocate/free-proxy-list/main/protocols/socks4.txt",
+        "https://api.openproxylist.xyz/socks4.txt",
+        _PS + "socks4",
     ],
     "socks5": [
-        "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
-        "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
-        "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt",
+        _GH + "TheSpeedX/PROXY-List/master/socks5.txt",
+        _GH + "monosans/proxy-list/main/proxies/socks5.txt",
+        _GH + "proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt",
+        _GH + "roosterkid/openproxylist/main/SOCKS5_RAW.txt",
+        _GH + "zloi-user/hideip.me/main/socks5.txt",
+        _GH + "vakhov/fresh-proxy-list/master/socks5.txt",
+        _GH + "r00tee/Proxy-List/main/Socks5.txt",
+        _GH + "iplocate/free-proxy-list/main/protocols/socks5.txt",
+        _GH + "databay-labs/free-proxy-list/master/socks5.txt",
+        "https://api.openproxylist.xyz/socks5.txt",
+        _PS + "socks5",
     ],
 }
 
@@ -88,8 +112,12 @@ class Proxy:
         return f"{self.host}:{self.port}"
 
     def url(self, proto: str) -> str:
-        auth = f"{self.user}:{self.pw}@" if self.user else ""
-        return f"{proto}://{auth}{self.addr}"
+        return f"{proto}://{self.full}"
+
+    @property
+    def full(self) -> str:
+        """Адрес вместе с логином и паролем, если они есть."""
+        return f"{self.user}:{self.pw}@{self.addr}" if self.user else self.addr
 
 
 def parse_proxies(text: str, hint: str | None = None) -> list[Proxy]:
@@ -99,6 +127,12 @@ def parse_proxies(text: str, hint: str | None = None) -> list[Proxy]:
         if not 0 < port < 65536:
             continue
         host = m["host"].strip("[]")
+        if re.fullmatch(r"[\d.]+", host):
+            try:
+                if not ipaddress.IPv4Address(host).is_global:
+                    continue  # 10.x, 127.x, 0.x и прочий мусор из списков
+            except ValueError:
+                continue
         scheme = m["scheme"]
         if scheme:
             scheme = {"https": "http", "socks4a": "socks4", "socks5h": "socks5"}.get(scheme, scheme)
@@ -116,6 +150,7 @@ class Result:
     country: str | None = None
     checks: dict = field(default_factory=dict)
     mc: dict | None = None
+    streak: int = 0      # сколько проверок подряд прокси жив (см. history.json)
     score: int = 0
 
 
@@ -127,13 +162,19 @@ def http_get(url: str, timeout: float = 30) -> bytes:
         return r.read()
 
 
-async def scrape(days: int, start: dt.date | None, extra: bool, only_extra: bool = False) -> list[Proxy]:
+async def scrape(days: int, start: dt.date | None, extra: bool, only_extra: bool = False,
+                 origins: dict[str, set[str]] | None = None) -> list[Proxy]:
+    """origins (если передан) заполняется как {адрес: {источники}} — для статистики."""
     found: dict[tuple, Proxy] = {}
 
-    def add(lst: list[Proxy]) -> int:
+    def add(label: str, lst: list[Proxy]) -> int:
         n = 0
         for p in lst:
+            if p.user:
+                continue  # чужие платные аккаунты из публичных списков не берём
             k = (p.host, p.port)
+            if origins is not None:
+                origins.setdefault(p.addr, set()).add(label)
             if k not in found:
                 found[k] = p
                 n += 1
@@ -145,10 +186,10 @@ async def scrape(days: int, start: dt.date | None, extra: bool, only_extra: bool
         try:
             data = await asyncio.to_thread(http_get, url)
             lst = parser(data)
-            new = add(lst)
-            log(f"  {C['g']}✓{C['x']} {label:<40} {len(lst):>6} шт  (+{new} новых)")
+            new = add(label, lst)
+            log(f"  {C['g']}✓{C['x']} {label:<46} {len(lst):>6} шт  (+{new} новых)")
         except Exception as e:
-            log(f"  {C['r']}✗{C['x']} {label:<40} {type(e).__name__}: {e}")
+            log(f"  {C['r']}✗{C['x']} {label:<46} {type(e).__name__}: {e}")
 
     def parse_archive(data: bytes) -> list[Proxy]:
         j = json.loads(data)
@@ -166,8 +207,9 @@ async def scrape(days: int, start: dt.date | None, extra: bool, only_extra: bool
         log(f"{C['b']}[scrape]{C['x']} доп. публичные источники")
         for proto, urls in EXTRA_SOURCES.items():
             for u in urls:
-                short = u.split("//", 1)[1][:34]
-                tasks.append(fetch(f"[{proto}] {short}", u,
+                s = urlsplit(u)
+                short = "/".join(s.path.split("/")[1:3]) if "githubusercontent" in s.netloc else s.netloc
+                tasks.append(fetch(f"{short} [{proto}]" + (" https" if "https" in s.path.lower() else ""), u,
                                    lambda b, p=proto: parse_proxies(b.decode(errors="ignore"), p)))
     await asyncio.gather(*tasks)
     log(f"{C['b']}[scrape]{C['x']} всего уникальных: {C['c']}{len(found)}{C['x']}")
@@ -178,6 +220,10 @@ async def scrape(days: int, start: dt.date | None, extra: bool, only_extra: bool
 
 class ProxyError(Exception):
     pass
+
+
+class TargetRefused(ProxyError):
+    """Протокол угадан верно, но к этой цели прокси не пускает (например, разрешён только порт 443)."""
 
 
 class ConnectFail(Exception):
@@ -241,10 +287,10 @@ async def open_tunnel(p: Proxy, proto: str, dhost: str, dport: int, timeout: flo
             if hdr[0] != 5:
                 raise ProxyError("не socks5")
             if hdr[1] != 0:
-                raise ProxyError(f"socks5 rep={hdr[1]}")
+                raise TargetRefused(f"socks5 rep={hdr[1]}")
             n = {1: 4, 4: 16}.get(hdr[3])
             if n is None:
-                n = (await r.readexactly(1))[0]
+                n = (await asyncio.wait_for(r.readexactly(1), timeout))[0]
             await asyncio.wait_for(r.readexactly(n + 2), timeout)
 
         elif proto == "socks4":
@@ -253,10 +299,10 @@ async def open_tunnel(p: Proxy, proto: str, dhost: str, dport: int, timeout: flo
             w.write(b"\x04\x01" + struct.pack(">H", dport) + socket.inet_aton(ip) + uid + b"\x00")
             await w.drain()
             resp = await asyncio.wait_for(r.readexactly(8), timeout)
-            if resp[0] != 0:
+            if resp[0] != 0 or not 0x5A <= resp[1] <= 0x5D:
                 raise ProxyError("не socks4")
             if resp[1] != 0x5A:
-                raise ProxyError(f"socks4 rep={resp[1]}")
+                raise TargetRefused(f"socks4 rep={resp[1]}")
 
         elif proto == "http":
             auth = ""
@@ -270,8 +316,8 @@ async def open_tunnel(p: Proxy, proto: str, dhost: str, dport: int, timeout: flo
             if not line.startswith("HTTP/"):
                 raise ProxyError("не http")
             code = line.split(" ", 2)[1] if " " in line else "?"
-            if code != "200":
-                raise ProxyError(f"CONNECT {code}")
+            if not re.fullmatch(r"2\d\d", code):
+                raise TargetRefused(f"CONNECT {code}")
         else:
             raise ValueError(proto)
     except BaseException:
@@ -318,10 +364,10 @@ async def http_through(p: Proxy, proto: str, url: str, timeout: float, verify_tl
     else:
         r, w, conn_ms = await open_tunnel(p, proto, host, port, timeout)
         target = path
+    try:
         if https:
             ctx = _ssl_ctx if verify_tls else _ssl_ctx_insecure
             await asyncio.wait_for(w.start_tls(ctx, server_hostname=host), timeout)
-    try:
         w.write((f"GET {target} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {UA}\r\n"
                  f"Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n").encode())
         await w.drain()
@@ -547,7 +593,9 @@ async def mc_join(p: Proxy, proto: str, t: MCTarget, protocol: int, name: str, t
 
 # ───────────────────────────── чекер ───────────────────────────────────
 
-IP_SERVICE = "http://ip-api.com/json/?fields=query,countryCode"
+# Отвечает строками ip=… и loc=…; HTTPS и без лимита запросов (у ip-api.com — 45 в минуту)
+IP_SERVICE = "https://www.cloudflare.com/cdn-cgi/trace"
+ATTEMPTS = 2  # бесплатные прокси часто срываются с первого раза
 
 
 class Checker:
@@ -555,48 +603,73 @@ class Checker:
         self.a = a
         self.urls = [norm_url(u) for u in (a.url or ["https://www.google.com/"])]
         self.mc = [mc_target(m) for m in (a.mc or [])]
-        self.mc_proto_ver: dict[str, int] = {}
         self.protos = a.protocols
         self.sem = asyncio.Semaphore(a.concurrency)
+        self.mc_sem = asyncio.Semaphore(a.mc_concurrency)  # не заваливаем игровой сервер
         self.done = 0
+        self.mitm = 0
+        self.checked: set[str] = set()
         self.alive = 0
         self.mc_ok = 0
         self.total = 0
         self.t_start = 0.0
         self.results: list[Result] = []
 
-    async def detect(self, p: Proxy) -> tuple[str, float] | None:
-        """Определяем протокол рукопожатием до первой цели."""
-        if self.mc and not self.a.no_detect_mc:
-            dh, dp = self.mc[0].conn_host, self.mc[0].port
-        else:
-            s = urlsplit(self.urls[0])
-            dh, dp = s.hostname, s.port or (443 if s.scheme == "https" else 80)
-        order = [p.proto] if (p.proto and self.a.trust_hint) else self.protos
-        if p.proto and p.proto in self.protos and not self.a.trust_hint:
+    def detect_target(self) -> tuple[str, int]:
+        s = urlsplit(self.urls[0])
+        return s.hostname, s.port or (443 if s.scheme == "https" else 80)
+
+    async def detect(self, p: Proxy) -> tuple[str, float | None] | None:
+        """Определяем протокол рукопожатием до первого сайта.
+
+        Отказ пустить к цели — тоже ответ: протокол известен, а сайты и MC проверим отдельно.
+        """
+        dh, dp = self.detect_target()
+        order = self.protos
+        if p.proto and self.a.trust_hint:
+            order = [p.proto]
+        elif p.proto in self.protos:
             order = [p.proto] + [x for x in self.protos if x != p.proto]
+        refused = None
         for proto in order:
             try:
-                r, w, ms = await open_tunnel(p, proto, dh, dp, self.a.timeout)
+                _, w, ms = await open_tunnel(p, proto, dh, dp, self.a.timeout)
                 close(w)
                 return proto, ms
             except ConnectFail:
-                return None  # порт закрыт/недоступен — другие протоколы не помогут
+                break  # порт закрыт/недоступен — другие протоколы не помогут
+            except TargetRefused:
+                refused = refused or (proto, None)
             except Exception:
                 pass
-        return None
+        return refused
+
+    async def attempt(self, make, cap: float):
+        for i in range(ATTEMPTS):
+            try:
+                return await asyncio.wait_for(make(), cap)
+            except (TargetRefused, ConnectFail, ssl.SSLCertVerificationError, asyncio.TimeoutError):
+                raise  # повтор ничего не изменит, а таймаут ещё и съест время прогона
+            except Exception:
+                if i == ATTEMPTS - 1:
+                    raise
+
+    async def mc_check(self, p: Proxy, proto: str, m: MCTarget, cap: float) -> dict:
+        async with self.mc_sem:
+            return await self.attempt(lambda: mc_status(p, proto, m, self.a.timeout), cap)
 
     async def check_one(self, p: Proxy):
         async with self.sem:
-            res = Result(proxy=p.addr)
+            res = Result(proxy=p.full)
             try:
                 det = await self.detect(p)
                 if det:
-                    res.proto, res.connect_ms = det[0], round(det[1], 1)
+                    res.proto, res.connect_ms = det[0], det[1] and round(det[1], 1)
                     await self.run_checks(p, res)
             except Exception:
                 pass
             self.done += 1
+            self.checked.add(p.full)
             if res.alive:
                 self.alive += 1
                 self.results.append(res)
@@ -606,17 +679,21 @@ class Checker:
 
     async def run_checks(self, p: Proxy, res: Result):
         a, proto = self.a, res.proto
+        cap = a.timeout * 2.5  # общий лимит на одну попытку
         jobs = {}
         for u in self.urls:
-            jobs[("url", u)] = http_through(p, proto, u, a.timeout, verify_tls=not a.insecure)
+            jobs[("url", u)] = self.attempt(
+                lambda u=u: http_through(p, proto, u, a.timeout, verify_tls=not a.insecure), cap)
         for m in self.mc:
-            jobs[("mc", f"{m.host}:{m.port}")] = mc_status(p, proto, m, a.timeout)
+            jobs[("mc", f"{m.host}:{m.port}")] = self.mc_check(p, proto, m, cap)
         if a.ip:
-            jobs[("ip", "")] = http_through(p, proto, IP_SERVICE, a.timeout)
+            jobs[("ip", "")] = self.attempt(lambda: http_through(p, proto, IP_SERVICE, a.timeout), cap)
         keys = list(jobs)
-        cap = a.timeout * 2.5  # общий лимит на одну проверку
-        outs = await asyncio.gather(*(asyncio.wait_for(j, cap) for j in jobs.values()), return_exceptions=True)
+        outs = await asyncio.gather(*jobs.values(), return_exceptions=True)
         mc_res = {}
+        if any(isinstance(o, ssl.SSLCertVerificationError) for o in outs):
+            self.mitm += 1
+            return  # прокси подменяет сертификат, то есть читает трафик — такой не нужен ни в одном списке
         for (kind, name), o in zip(keys, outs):
             err = None if not isinstance(o, BaseException) else (str(o) or type(o).__name__)[:80]
             if kind == "url":
@@ -631,8 +708,12 @@ class Checker:
             elif kind == "ip" and not err:
                 try:
                     status, body, _, _ = o
-                    j = json.loads(body.decode(errors="ignore")[body.find(b"{"):])
-                    res.exit_ip, res.country = j.get("query"), j.get("countryCode")
+                    if status == 200:
+                        # тело может прийти кусками (chunked), поэтому ищем строки, а не разбираем целиком
+                        ip = re.search(rb"^ip=([0-9a-fA-F.:]+)", body, re.M)
+                        loc = re.search(rb"^loc=([A-Z]{2})", body, re.M)
+                        res.exit_ip = ip and ip[1].decode()
+                        res.country = loc and loc[1].decode()
                 except Exception:
                     pass
         if a.mc_join:
@@ -693,7 +774,18 @@ class Checker:
                                  f"  MC {self.mc_ok}  {rate:.0f}/с  ETA {eta:.0f}с{C['x']}")
                 sys.stderr.flush()
 
-    async def run(self, proxies: list[Proxy]) -> list[Result]:
+    async def warm_dns(self):
+        """Заполняем DNS-кеш заранее, иначе на старте сотни задач разом спросят одно и то же."""
+        hosts = {urlsplit(u).hostname for u in self.urls} | {m.conn_host for m in self.mc}
+        if self.a.ip:
+            hosts.add(urlsplit(IP_SERVICE).hostname)
+        for h in hosts:
+            try:
+                await resolve4(h)
+            except OSError as e:
+                log(f"{C['y']}[dns] {h}: {e}{C['x']}")
+
+    async def run(self, proxies: list[Proxy], first: frozenset | set = frozenset()) -> list[Result]:
         self.total = len(proxies)
         log(f"{C['b']}[check]{C['x']} {self.total} прокси | протоколы: {','.join(self.protos)} | "
             f"потоков {self.a.concurrency} | таймаут {self.a.timeout}с")
@@ -701,7 +793,9 @@ class Checker:
             + (" (+join)" if self.a.mc_join else ""))
         self.t_start = time.perf_counter()
         prog = asyncio.create_task(self.progress())
-        random.shuffle(proxies)
+        # сначала те, что работали раньше: им нельзя потеряться, если не хватит --max-time
+        proxies = sorted(random.sample(proxies, len(proxies)), key=lambda p: p.addr not in first)
+        await self.warm_dns()
         # создаём задачи пачками, чтобы не держать сотни тысяч корутин в памяти
         pending = set()
         deadline = self.t_start + self.a.max_time if self.a.max_time else None
@@ -726,15 +820,62 @@ class Checker:
         self.clear_line()
         el = time.perf_counter() - self.t_start
         log(f"{C['b']}[check]{C['x']} готово за {el:.0f}с: живых {C['g']}{self.alive}{C['x']} из {self.total}, "
-            f"работают с MC: {C['g']}{self.mc_ok}{C['x']}")
+            f"работают с MC: {C['g']}{self.mc_ok}{C['x']}, отброшено за подмену TLS: {self.mitm}")
         return sorted(self.results, key=lambda r: -r.score)
 
 
 # ───────────────────────────── вывод ───────────────────────────────────
 
-def save(results: list[Result], outdir: str, urls: list[str], mcs: list[MCTarget]):
+HISTORY = "history.json"
+HISTORY_DAYS = 7     # сколько дней перепроверяем прокси, который перестал отвечать
+STABLE_STREAK = 3    # сколько удачных проверок подряд нужно для stable.txt
+
+
+def load_history(outdir: str) -> dict[str, dict]:
+    """{адрес: {proto, streak, last}} — last: unix-время последней удачной проверки."""
+    try:
+        with open(os.path.join(outdir, HISTORY)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def update_history(hist: dict[str, dict], results: list[Result], checked: set[str]) -> dict[str, dict]:
+    now = int(time.time())
+    ok = {r.proxy: r for r in results}
+    for r in results:
+        r.streak = hist.get(r.proxy, {}).get("streak", 0) + 1
+        r.score += min(r.streak, 10) * 50
+    new = {r.proxy: {"proto": r.proto, "streak": r.streak, "last": now} for r in results}
+    for addr, h in hist.items():
+        if addr not in ok and now - h["last"] < HISTORY_DAYS * 86400:
+            # до кого не дошла очередь из-за --max-time, серию не теряют
+            new[addr] = {**h, "streak": 0} if addr in checked else h
+    return new
+
+
+def dead_targets(results: list[Result]) -> set[str]:
+    """Цели, до которых не дошёл ни один прокси: лежит сама цель, а не все прокси сразу."""
+    seen: dict[str, bool] = {}
+    for r in results:
+        for name, c in [*r.checks.items(), *(r.mc or {}).items()]:
+            seen[name] = seen.get(name, False) or bool(c.get("ok"))
+    return {n for n, ok in seen.items() if not ok}
+
+
+def write_atomic(path: str, text: str):
+    with open(path + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def save(results: list[Result], outdir: str, best_ms: float = 5000, history: dict | None = None,
+         origins: dict[str, set[str]] | None = None, scraped: int = 0):
     os.makedirs(outdir, exist_ok=True)
     files: dict[str, list[str]] = {}
+    down = dead_targets(results)
+    for name in sorted(down):
+        log(f"{C['y']}[save] {name}: не дошёл ни один прокси, в best.txt не учитываю{C['x']}")
 
     def put(name, line):
         files.setdefault(name, []).append(line)
@@ -752,18 +893,43 @@ def save(results: list[Result], outdir: str, urls: list[str], mcs: list[MCTarget
                 put(f"mc_{r.proto}.txt", r.proxy)
             if c.get("join"):
                 put(f"mc_join_{m.replace(':', '_')}.txt", f"{r.proto}://{r.proxy}")
-        # «золотые» — прошли вообще все проверки
-        if all(c["ok"] for c in r.checks.values()) and all(c.get("ok") for c in (r.mc or {}).values()):
+        # «золотые» — прошли вообще все проверки и не тормозят
+        done = [c for n, c in [*r.checks.items(), *(r.mc or {}).items()] if n not in down]
+        if done and all(c.get("ok") and (c.get("ms") or c.get("ping_ms") or 0) <= best_ms for c in done):
             put("best.txt", f"{r.proto}://{r.proxy}")
+            if r.streak >= STABLE_STREAK:
+                put("stable.txt", f"{r.proto}://{r.proxy}")
 
+    files.setdefault("best.txt", [])
+    if history is not None:
+        files.setdefault("stable.txt", [])  # на первых прогонах пустой, но ссылка на файл работает
     for name in list(os.listdir(outdir)):
-        if name.endswith(".txt") or name == "results.json":
+        if name.endswith(".txt") and name not in files:
             os.remove(os.path.join(outdir, name))
     for name, lines in files.items():
-        with open(os.path.join(outdir, name), "w") as f:
-            f.write("\n".join(lines) + "\n")
-    with open(os.path.join(outdir, "results.json"), "w") as f:
-        json.dump([asdict(r) for r in results], f, ensure_ascii=False, indent=1)
+        lines = list(dict.fromkeys(lines))  # при нескольких MC-серверах адрес попадал в файл дважды
+        write_atomic(os.path.join(outdir, name), "".join(x + "\n" for x in lines))
+    write_atomic(os.path.join(outdir, "results.json"),
+                 "[\n" + ",\n".join(json.dumps(asdict(r), ensure_ascii=False) for r in results) + "\n]\n")
+    if history is not None:
+        write_atomic(os.path.join(outdir, HISTORY),
+                     "{\n" + ",\n".join(f"{json.dumps(k)}: {json.dumps(history[k])}" for k in sorted(history)) + "\n}\n")
+        src: dict[str, list[int]] = {}
+        best = {x.split("://", 1)[1] for x in files["best.txt"]}
+        alive = {r.proxy for r in results}
+        for addr, labels in (origins or {}).items():
+            for lb in labels:
+                n = src.setdefault(lb, [0, 0, 0])
+                n[0] += 1
+                n[1] += addr in alive
+                n[2] += addr in best
+        stats = {
+            "updated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "scraped": scraped,
+            "files": {n: len(files[n]) for n in sorted(files)},
+            "sources": {k: dict(zip(("total", "alive", "best"), v)) for k, v in sorted(src.items(), key=lambda x: -x[1][2])},
+        }
+        write_atomic(os.path.join(outdir, "stats.json"), json.dumps(stats, ensure_ascii=False, indent=1) + "\n")
 
     log(f"{C['b']}[save]{C['x']} → {outdir}/")
     for name in sorted(files):
@@ -789,13 +955,15 @@ def add_check_args(p):
     p.add_argument("-u", "--url", action="append",
                    help="сайт для проверки (можно несколько): google.com, https://discord.com/ ... (по умолч. google.com)")
     p.add_argument("--expect", help="строка, которая должна быть в ответе сайта")
-    p.add_argument("-m", "--mc", action="append", help="Minecraft-сервер host[:port] (можно несколько), напр. mc.showtime.su")
+    p.add_argument("-m", "--mc", action="append", help="Minecraft-сервер host[:port] (можно несколько), напр. mc.nightworld.ovh")
     p.add_argument("--mc-join", action="store_true",
                    help="дополнительно пробовать логин (Login Start) — проверяет, не банит ли сервер IP прокси")
     p.add_argument("--mc-name", help="ник для --mc-join (по умолч. случайный)")
-    p.add_argument("--no-detect-mc", action="store_true", help="определять протокол по сайту, а не по MC-серверу")
+    p.add_argument("--mc-concurrency", type=int, default=150,
+                   help="сколько проверок MC-сервера идёт одновременно; до него доходит примерно каждая десятая (по умолч. 150)")
+    p.add_argument("--best-ms", type=float, default=5000, help="макс. задержка для best.txt, мс (по умолч. 5000)")
     p.add_argument("--trust-hint", action="store_true", help="не перебирать протоколы, если он указан в списке")
-    p.add_argument("--ip", action="store_true", help="узнать внешний IP и страну прокси (ip-api.com)")
+    p.add_argument("--ip", action="store_true", help="узнать внешний IP и страну прокси (cloudflare.com)")
     p.add_argument("--insecure", action="store_true", help="не проверять TLS-сертификаты сайтов")
     p.add_argument("-t", "--timeout", type=float, default=8.0, help="таймаут на операцию, сек (по умолч. 8)")
     p.add_argument("-c", "--concurrency", type=int, default=500, help="одновременных проверок (по умолч. 500)")
@@ -847,11 +1015,19 @@ def main():
         if a.cmd == "scrape":
             ps = await scrape(a.days, start, a.extra, a.only_extra)
             with open(a.out, "w") as f:
-                f.write("\n".join((f"{p.proto}://" if p.proto else "") + p.addr for p in ps) + "\n")
+                f.write("\n".join((f"{p.proto}://" if p.proto else "") + p.full for p in ps) + "\n")
             log(f"сохранено → {a.out}")
             return
+        hist, origins = {}, {}
         if a.cmd == "run":
-            ps = await scrape(a.days, start, a.extra, a.only_extra)
+            ps = await scrape(a.days, start, a.extra, a.only_extra, origins)
+            hist = load_history(a.out)
+            have = {p.addr for p in ps}
+            old = [p for k, h in hist.items() if k not in have for p in parse_proxies(k, h["proto"])]
+            if hist:
+                log(f"{C['b']}[history]{C['x']} из прошлых прогонов: {len(hist)}, в источниках уже нет {len(old)}")
+            # для знакомых прокси протокол известен точно — ставим его первым
+            ps = [replace(p, proto=hist[p.addr]["proto"]) if p.addr in hist else p for p in ps] + old
         else:
             ps, seen = [], set()
             for fn in a.files:
@@ -869,11 +1045,19 @@ def main():
             return
         ch = Checker(a)
         try:
-            results = await ch.run(ps)
+            results = await ch.run(ps, set(hist))
         except asyncio.CancelledError:
             log(f"\n{C['y']}прервано — сохраняю то, что успели найти{C['x']}")
             results = sorted(ch.results, key=lambda r: -r.score)
-        save(results, a.out, ch.urls, ch.mc)
+        if not results:
+            log(f"{C['r']}ни одного живого прокси — прошлые результаты не трогаю{C['x']}")
+            return
+        if a.cmd == "run":
+            hist = update_history(hist, results, ch.checked)
+            results.sort(key=lambda r: -r.score)
+            save(results, a.out, a.best_ms, hist, origins, len(ps))
+        else:
+            save(results, a.out, a.best_ms)
         print_top(results, a.top)
 
     try:

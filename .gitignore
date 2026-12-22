@@ -1,6 +1,7 @@
 # Ignore Python source code and runtime cache
 *.py
 !proxytool.py
+!tests/*.py
 __pycache__/
 *.pyc
 
