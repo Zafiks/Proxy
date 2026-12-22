@@ -774,6 +774,18 @@ class Checker:
                                  f"  MC {self.mc_ok}  {rate:.0f}/с  ETA {eta:.0f}с{C['x']}")
                 sys.stderr.flush()
 
+    async def recheck(self, proxies: list[Proxy]) -> list[Result]:
+        """Ещё заходы по молчащим: бесплатные прокси перегружены и часто отвечают через раз."""
+        for _ in range(self.a.rechecks):
+            skip = {r.proxy for r in self.results} | self.mitm
+            left = [p for p in proxies if p.full in self.checked - skip]
+            late = self.a.max_time and time.perf_counter() - self.t_start + self.a.recheck_pause >= self.a.max_time
+            if not left or late:
+                break
+            await asyncio.sleep(self.a.recheck_pause)
+            await self.run(left)
+        return sorted(self.results, key=lambda r: -r.score)
+
     async def warm_dns(self):
         """Заполняем DNS-кеш заранее, иначе на старте сотни задач разом спросят одно и то же."""
         hosts = {urlsplit(u).hostname for u in self.urls} | {m.conn_host for m in self.mc}
@@ -786,12 +798,12 @@ class Checker:
                 log(f"{C['y']}[dns] {h}: {e}{C['x']}")
 
     async def run(self, proxies: list[Proxy], first: frozenset | set = frozenset()) -> list[Result]:
-        self.total = len(proxies)
+        self.total += len(proxies)
         log(f"{C['b']}[check]{C['x']} {self.total} прокси | протоколы: {','.join(self.protos)} | "
             f"потоков {self.a.concurrency} | таймаут {self.a.timeout}с")
         log(f"         сайты: {', '.join(self.urls)}" + (f" | MC: {', '.join(m.host + ':' + str(m.port) for m in self.mc)}" if self.mc else "")
             + (" (+join)" if self.a.mc_join else ""))
-        self.t_start = time.perf_counter()
+        self.t_start = self.t_start or time.perf_counter()  # --max-time общий на все заходы
         prog = asyncio.create_task(self.progress())
         # сначала те, что работали раньше: им нельзя потеряться, если не хватит --max-time
         proxies = sorted(random.sample(proxies, len(proxies)), key=lambda p: p.addr not in first)
@@ -979,6 +991,9 @@ def add_check_args(p):
     p.add_argument("--top", type=int, default=15, help="показать топ N в конце")
     p.add_argument("-q", "--quiet", action="store_true", help="не печатать каждый живой прокси")
     p.add_argument("--limit", type=int, help="проверить только первые N (для теста)")
+    p.add_argument("--rechecks", type=int,
+                   help="сколько раз ещё проверить тех, кто не ответил (по умолч. 2 в run --state и только для известных, иначе 0)")
+    p.add_argument("--recheck-pause", type=float, default=60, help="пауза перед каждым таким заходом, сек (по умолч. 60)")
     p.add_argument("--max-time", type=int, help="ограничить проверку N секундами и сохранить найденное (для CI)")
 
 
@@ -1008,6 +1023,8 @@ def main():
     add_check_args(r)
 
     a = ap.parse_args()
+    if hasattr(a, "rechecks") and a.rechecks is None:
+        a.rechecks = 2 if getattr(a, "state", None) else 0
     if hasattr(a, "protocols"):
         a.protocols = [x.strip().replace("socks4a", "socks4").replace("https", "http")
                        for x in a.protocols.split(",") if x.strip()]
@@ -1061,6 +1078,8 @@ def main():
         ch = Checker(a)
         try:
             results = await ch.run(ps, set(hist))
+            if a.rechecks:
+                results = await ch.recheck([p for p in ps if p.addr in hist] if a.cmd == "run" else ps)
         except asyncio.CancelledError:
             log(f"\n{C['y']}прервано — сохраняю то, что успели найти{C['x']}")
             results = sorted(ch.results, key=lambda r: -r.score)
