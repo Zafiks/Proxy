@@ -1,0 +1,215 @@
+{
+ "updated": "2026-12-22 16:25 UTC",
+ "scraped": 38768,
+ "files": {
+  "all.txt": 1445,
+  "all_with_proto.txt": 1445,
+  "best.txt": 300,
+  "http.txt": 1012,
+  "mc_http.txt": 600,
+  "mc_mc.nightworld.ovh_25565.txt": 879,
+  "mc_socks4.txt": 175,
+  "mc_socks5.txt": 104,
+  "site_google.com.txt": 1024,
+  "socks4.txt": 255,
+  "socks5.txt": 178,
+  "stable.txt": 0
+ },
+ "sources": {
+  "checkerproxy.net/archive/2026-12-22": {
+   "total": 7583,
+   "alive": 954,
+   "best": 193
+  },
+  "checkerproxy.net/archive/2026-12-20": {
+   "total": 8787,
+   "alive": 945,
+   "best": 146
+  },
+  "checkerproxy.net/archive/2026-12-19": {
+   "total": 9273,
+   "alive": 943,
+   "best": 145
+  },
+  "checkerproxy.net/archive/2026-12-21": {
+   "total": 8486,
+   "alive": 929,
+   "best": 144
+  },
+  "checkerproxy.net/archive/2026-12-18": {
+   "total": 9644,
+   "alive": 928,
+   "best": 141
+  },
+  "checkerproxy.net/archive/2026-12-17": {
+   "total": 7866,
+   "alive": 824,
+   "best": 132
+  },
+  "checkerproxy.net/archive/2026-12-16": {
+   "total": 6702,
+   "alive": 712,
+   "best": 116
+  },
+  "proxifly/free-proxy-list [http]": {
+   "total": 4463,
+   "alive": 413,
+   "best": 101
+  },
+  "api.openproxylist.xyz [http]": {
+   "total": 5928,
+   "alive": 349,
+   "best": 88
+  },
+  "api.openproxylist.xyz [socks4]": {
+   "total": 4721,
+   "alive": 299,
+   "best": 79
+  },
+  "monosans/proxy-list [http]": {
+   "total": 1077,
+   "alive": 187,
+   "best": 60
+  },
+  "databay-labs/free-proxy-list [http]": {
+   "total": 6903,
+   "alive": 409,
+   "best": 48
+  },
+  "api.openproxylist.xyz [socks5]": {
+   "total": 9962,
+   "alive": 242,
+   "best": 37
+  },
+  "proxifly/free-proxy-list [socks4]": {
+   "total": 441,
+   "alive": 107,
+   "best": 33
+  },
+  "monosans/proxy-list [socks4]": {
+   "total": 354,
+   "alive": 106,
+   "best": 31
+  },
+  "TheSpeedX/PROXY-List [socks4]": {
+   "total": 2096,
+   "alive": 119,
+   "best": 29
+  },
+  "zloi-user/hideip.me [socks4]": {
+   "total": 326,
+   "alive": 91,
+   "best": 28
+  },
+  "proxifly/free-proxy-list [socks5]": {
+   "total": 7539,
+   "alive": 186,
+   "best": 23
+  },
+  "TheSpeedX/PROXY-List [socks5]": {
+   "total": 1812,
+   "alive": 107,
+   "best": 20
+  },
+  "api.proxyscrape.com [http]": {
+   "total": 804,
+   "alive": 106,
+   "best": 20
+  },
+  "r00tee/Proxy-List [http] https": {
+   "total": 5018,
+   "alive": 162,
+   "best": 19
+  },
+  "TheSpeedX/PROXY-List [http]": {
+   "total": 2051,
+   "alive": 95,
+   "best": 17
+  },
+  "sunny9577/proxy-scraper [http]": {
+   "total": 1262,
+   "alive": 78,
+   "best": 16
+  },
+  "r00tee/Proxy-List [socks4]": {
+   "total": 2641,
+   "alive": 89,
+   "best": 16
+  },
+  "api.proxyscrape.com [socks4]": {
+   "total": 213,
+   "alive": 43,
+   "best": 12
+  },
+  "api.proxyscrape.com [socks5]": {
+   "total": 475,
+   "alive": 65,
+   "best": 11
+  },
+  "iplocate/free-proxy-list [http]": {
+   "total": 4735,
+   "alive": 50,
+   "best": 11
+  },
+  "iplocate/free-proxy-list [socks4]": {
+   "total": 64,
+   "alive": 17,
+   "best": 8
+  },
+  "r00tee/Proxy-List [socks5]": {
+   "total": 2004,
+   "alive": 39,
+   "best": 7
+  },
+  "zloi-user/hideip.me [socks5]": {
+   "total": 195,
+   "alive": 34,
+   "best": 7
+  },
+  "roosterkid/openproxylist [socks4]": {
+   "total": 150,
+   "alive": 25,
+   "best": 6
+  },
+  "monosans/proxy-list [socks5]": {
+   "total": 277,
+   "alive": 34,
+   "best": 5
+  },
+  "iplocate/free-proxy-list [socks5]": {
+   "total": 889,
+   "alive": 43,
+   "best": 4
+  },
+  "databay-labs/free-proxy-list [socks5]": {
+   "total": 719,
+   "alive": 32,
+   "best": 4
+  },
+  "roosterkid/openproxylist [http] https": {
+   "total": 54,
+   "alive": 7,
+   "best": 2
+  },
+  "zloi-user/hideip.me [http]": {
+   "total": 48,
+   "alive": 16,
+   "best": 1
+  },
+  "vakhov/fresh-proxy-list [socks4]": {
+   "total": 165,
+   "alive": 14,
+   "best": 0
+  },
+  "vakhov/fresh-proxy-list [socks5]": {
+   "total": 21,
+   "alive": 0,
+   "best": 0
+  },
+  "roosterkid/openproxylist [socks5]": {
+   "total": 5,
+   "alive": 0,
+   "best": 0
+  }
+ }
+}
